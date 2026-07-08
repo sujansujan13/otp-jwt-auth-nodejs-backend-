@@ -1,0 +1,41 @@
+// this is the file whose responsibility is to declare the routes or api
+import express from "express";
+const router = express.Router();
+import * as authController from "../controllers/auth.controller.js";
+
+/**
+ * POST /api/auth/register
+ */
+router.post("/register", authController.registerUser);
+
+/**
+ * POST /api/auth/login
+ */
+router.post("/login", authController.loginUser);
+
+/**
+ * GET /api/auth/get-me
+ */
+router.get("/get-me", authController.getMe);
+
+/**
+ * POST /api/auth/refresh-token
+ */
+router.post("/refresh-token", authController.refreshToken);
+
+/**
+ * POST /api/auth/logout
+ */
+router.post("/logout", authController.logout);
+
+/**
+ * POST /api/auth/logout-all
+ */
+router.post("/logout-all", authController.logoutAll);
+
+/**
+ * POST /api/auth/verify-email
+ */
+router.post("/verify-email", authController.verifyEmail);
+
+export default router;
