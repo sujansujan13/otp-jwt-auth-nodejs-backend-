@@ -2,8 +2,10 @@
 
 *.png
 
-*.md
+
 
 TutorialImages/
 
 node_modules/
+
+CODEBASE/
