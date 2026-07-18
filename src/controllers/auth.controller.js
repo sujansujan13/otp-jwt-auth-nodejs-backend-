@@ -69,6 +69,7 @@ export const registerUser = async (req, res) => {
       email,
       user: user._id,
       otpHash,
+      purpose: "verify-email",
       expiresAt: new Date(Date.now() + 10 * 60 * 60 * 1000), //10 minutes
     });
 
@@ -89,6 +90,74 @@ export const registerUser = async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Error registering user",
+    });
+  }
+};
+
+// User enters the OTP and clicks "Verify".
+// Frontend sends the email and OTP to POST /verify-email.
+// Backend checks that both email and OTP are provided.
+// Backend hashes the received OTP.
+// Backend finds the OTP record using the email and hashed OTP.
+// Check if the OTP exists and has not expired.
+// If the OTP is invalid or expired, return an error.
+// Update the user's isVerified field to true using the user reference stored in the OTP record.
+// Delete all OTP records for that user/email so they cannot be reused.
+// Return a success response.
+// Receive email & OTP → Hash OTP → Find matching valid OTP → Check expiry → Mark user as verified → Delete used OTPs → Return success.
+export const verifyEmail = async (req, res) => {
+  try {
+    const { otp, email } = req.body;
+
+    if (!otp || !email) {
+      return res.status(400).json({
+        success: false,
+        message: "otp and email are required",
+      });
+    }
+    const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+
+    const otpDoc = await otpModel.findOne({
+      email,
+      otpHash,
+      purpose: "verify-email",
+    });
+    if (!otpDoc) {
+      return res.status(401).json({
+        success: false,
+        message: "InValid OTP",
+      });
+    }
+
+    // new: true → Used only when updating a document to return the updated version instead of the old one.
+    const user = await User.findByIdAndUpdate(
+      otpDoc.user,
+      {
+        isVerified: true,
+      },
+      {
+        new: true,
+      },
+    );
+
+    await otpModel.deleteMany({
+      user: otpDoc.user,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Email verified SuccessFully",
+      user: {
+        username: user.username,
+        email: user.email,
+        isVerified: user.isVerified,
+      },
+    });
+  } catch (error) {
+    console.error("Error occured while verifying the email", error);
+    return res.status(500).json({
+      success: false,
+      message: "Server Error occured while verifying the email",
     });
   }
 };
@@ -439,69 +508,208 @@ export const logoutAll = async (req, res) => {
   }
 };
 
-// User enters the OTP and clicks "Verify".
-// Frontend sends the email and OTP to POST /verify-email.
-// Backend checks that both email and OTP are provided.
-// Backend hashes the received OTP.
-// Backend finds the OTP record using the email and hashed OTP.
-// Check if the OTP exists and has not expired.
-// If the OTP is invalid or expired, return an error.
-// Update the user's isVerified field to true using the user reference stored in the OTP record.
-// Delete all OTP records for that user/email so they cannot be reused.
-// Return a success response.
-// Receive email & OTP → Hash OTP → Find matching valid OTP → Check expiry → Mark user as verified → Delete used OTPs → Return success.
-export const verifyEmail = async (req, res) => {
+// when user clicks "forgot-password", the frontend sends user-email to the backend
+// Backend validates the availability of email
+// Backend finds the user on the basis of the email provided
+// #IMP#-> After validating, it sends the status:200 and success:true response in order to prevent brute-force-attacks of the email
+// delete any otp-model that is present for that particular user
+// Then generate the OTP and the html to send the otp.
+// Hash the otp and create the otpModel for that user in the db
+// Send the otp in the email of that user
+// Return the response
+export const forgotPassword = async (req, res) => {
   try {
-    const { otp, email } = req.body;
+    const { email } = req.body;
 
-    if (!otp || !email) {
-      return res.status(400).json({
+    if (!email) {
+      return res.status(401).json({
         success: false,
-        message: "otp and email are required",
+        message: "Email is required",
       });
     }
+
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(200).json({
+        success: true,
+        message: "If an account exists, an OTP has been sent.",
+      });
+    }
+
+    await otpModel.deleteMany({
+      user: user._id,
+      purpose: "forgot-password",
+    });
+
+    const otp = generateOTP();
+    console.log(otp);
     const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+
+    // #caution#-> you have to pass the otp too
+    const html = getOTPHtml(otp);
+
+    await otpModel.create({
+      user: user._id,
+      email,
+      otpHash,
+      purpose: "forgot-password",
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    await sendEmail(email, "Reset Password OTP", `Your OTP is ${otp} `, html);
+
+    return res.status(200).json({
+      success: true,
+      messsage: "If an account exist, an OTP has been sent",
+    });
+  } catch (error) {
+    console.log(error);
+    return res.status(500).json({
+      success: false,
+      message: "Server error while sending OTP",
+    });
+  }
+};
+
+// when user clicks "Verify OTP", the frontend sends useremail and otp in req.body to the backend
+// useremail Because the email identifies which user's OTP to verify, while the OTP alone isn't guaranteed to uniquely identify a user as two users can get same otp
+// hash the otp in order to find the otpDoc on the basis of hashedOtp and the email
+// authenticate the otpDoc
+// authenticate the otpDoc expiry date
+// find the user using id from otpDoc
+// delete the otpModel of that particular user as otp is single-used
+// generate temporary resetToken
+// return the response with resetToken
+export const verifyOTP = async (req, res) => {
+  try {
+    const { email, otp } = req.body;
+    if (!email || !otp) {
+      return res.status(400).json({
+        success: false,
+        message: "Email and otp are required",
+      });
+    }
+
+    // #IMP# -> crypto.update() expects: a string, a Buffer or a TypedArray
+    const otpHash = crypto
+      .createHash("sha256")
+      .update(String(otp))
+      .digest("hex");
 
     const otpDoc = await otpModel.findOne({
       email,
       otpHash,
+      purpose: "forgot-password",
     });
     if (!otpDoc) {
-      return res.status(401).json({
+      return res.status(401).josn({
         success: false,
-        message: "InValid OTP",
+        message: "Invalid OTP",
       });
     }
 
-    // new: true → Used only when updating a document to return the updated version instead of the old one.
-    const user = await User.findByIdAndUpdate(
-      otpDoc.user,
+    if (otpDoc.expiresAt < new Date()) {
+      return res.status().json({
+        success: false,
+        message: "OTP has expired",
+      });
+    }
+
+    const user = await User.findById(otpDoc.user);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User Not Found",
+      });
+    }
+
+    await otpModel.deleteMany({
+      user: user._id,
+      purpose: "forgot-password",
+    });
+
+    const resetToken = jwt.sign(
       {
-        isVerified: true,
+        userId: user._id,
+        purpose: "reset-password",
       },
+      env.JWT_SECRET,
       {
-        new: true,
+        expiresIn: "5m",
       },
     );
 
-    await otpModel.deleteMany({
-      user: otpDoc.user,
+    return res.status(200).json({
+      success: true,
+      message: "OTP verified successfully",
+      resetToken,
     });
+  } catch (error) {
+    console.log(error);
+    return res.status(500).json({
+      success: false,
+      message: "Server Error While Verifying OTP",
+    });
+  }
+};
+
+// when the otp is verified, the user is redirected to the page where he has to enter the new password
+// when the user enters the new password and click "change password", the frontend sends the new password with the resetToken in req.body
+// Backend validates the availability of password and resetToken
+// Authenticate the resetToken by checking the purpose and finding the corresponding user and authenticating the user
+// Hash the password using bcrypt.hash()
+// update the password and save in the db
+// revoke all active sessions
+export const resetPassword = async (req, res) => {
+  try {
+    const { password, resetToken } = req.body;
+    if (!password || !resetToken) {
+      return res.status(401).json({
+        success: false,
+        message: "Password and resetToken are required",
+      });
+    }
+
+    const decoded = jwt.verify(resetToken, env.JWT_SECRET);
+    console.log(decoded);
+    if (decoded.purpose !== "reset-password") {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid Token",
+      });
+    }
+
+    const user = await User.findById(decoded.userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User Not Found",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    user.password = hashedPassword;
+    await user.save();
+
+    await sessionModel.updateMany(
+      {
+        user: user._id,
+        revoked: false,
+      },
+      {
+        revoked: true,
+      },
+    );
 
     return res.status(200).json({
       success: true,
-      message: "Email verified SuccessFully",
-      user: {
-        username: user.username,
-        email: user.email,
-        isVerified: user.isVerified,
-      },
+      message: "Password reset Successfully, Please login again.",
     });
   } catch (error) {
-    console.error("Error occured while verifying the email", error);
+    console.log(error);
     return res.status(500).json({
       success: false,
-      message: "Server Error occured while verifying the email",
+      message: "Server Error While Reseting the Password",
     });
   }
 };

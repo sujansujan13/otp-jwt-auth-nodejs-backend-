@@ -20,6 +20,11 @@ const otpSchema = new mongoose.Schema(
       type: String,
       required: [true, "OTP is required"],
     },
+    purpose: {
+      type: String,
+      enum: ["verify-email", "forgot-password"],
+      required: true,
+    },
     expiresAt: {
       type: Date,
       required: [true, "OTP Expiry Data is required"],

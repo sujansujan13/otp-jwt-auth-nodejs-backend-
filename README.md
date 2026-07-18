@@ -231,7 +231,7 @@ CLIENT_URL=
 ---
 
 ## Future Improvements
-
+ 
 - Forgot Password
 - Reset Password
 - Rate Limiting

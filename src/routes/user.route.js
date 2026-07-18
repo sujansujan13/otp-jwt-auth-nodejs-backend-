@@ -38,4 +38,18 @@ router.post("/logout-all", authController.logoutAll);
  */
 router.post("/verify-email", authController.verifyEmail);
 
+/**
+ * POST /api/auth/forgot-password
+ */
+router.post("/forgot-password", authController.forgotPassword);
+
+/**
+ * POST /api/auth/verify-otp
+ */
+router.post("/verify-otp", authController.verifyOTP);
+
+/**
+ * POST /api/auth/reset-password
+ */
+router.post("/reset-password", authController.resetPassword);
 export default router;
