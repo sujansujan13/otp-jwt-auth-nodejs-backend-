@@ -508,15 +508,19 @@ export const logoutAll = async (req, res) => {
   }
 };
 
-// when user clicks "forgot-password", the frontend sends user-email to the backend
-// Backend validates the availability of email
-// Backend finds the user on the basis of the email provided
-// #IMP#-> After validating, it sends the status:200 and success:true response in order to prevent brute-force-attacks of the email
-// delete any otp-model that is present for that particular user
-// Then generate the OTP and the html to send the otp.
-// Hash the otp and create the otpModel for that user in the db
-// Send the otp in the email of that user
-// Return the response
+// User clicks "Forgot Password".
+// Frontend sends the user's email to POST /forgot-password.
+// Backend validates that the email is provided.
+// Backend finds the user using the email.
+// #####To prevent email enumeration attacks, always return the same success response
+// (whether the user exists or not).
+// If the user exists:
+//   - Delete any previous forgot-password OTPs for that user.
+//   - Generate a new OTP.
+//   - Hash the OTP.
+//   - Store the hashed OTP with its expiry time in the database.
+//   - Send the original OTP to the user's email.
+// Return a success response.
 export const forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
@@ -571,15 +575,19 @@ export const forgotPassword = async (req, res) => {
   }
 };
 
-// when user clicks "Verify OTP", the frontend sends useremail and otp in req.body to the backend
-// useremail Because the email identifies which user's OTP to verify, while the OTP alone isn't guaranteed to uniquely identify a user as two users can get same otp
-// hash the otp in order to find the otpDoc on the basis of hashedOtp and the email
-// authenticate the otpDoc
-// authenticate the otpDoc expiry date
-// find the user using id from otpDoc
-// delete the otpModel of that particular user as otp is single-used
-// generate temporary resetToken
-// return the response with resetToken
+// User clicks "Verify OTP".
+// Frontend sends the email and OTP to POST /verify-otp.
+// Backend validates that both email and OTP are provided.
+// ####Email identifies which user's OTP to verify, while the OTP alone isn't unique
+// because multiple users could receive the same OTP.
+// Hash the received OTP.
+// Find the matching OTP document using the email, hashed OTP, and purpose ("forgot-password").
+// Verify that the OTP exists.
+// Verify that the OTP has not expired.
+// Find the corresponding user using the user reference in the OTP document.
+// Delete all forgot-password OTPs for that user since an OTP is single-use.
+// Generate a temporary Reset Token (JWT) with a short expiry (e.g., 5–10 minutes).
+// Return the resetToken in the response.
 export const verifyOTP = async (req, res) => {
   try {
     const { email, otp } = req.body;
@@ -653,20 +661,33 @@ export const verifyOTP = async (req, res) => {
   }
 };
 
-// when the otp is verified, the user is redirected to the page where he has to enter the new password
-// when the user enters the new password and click "change password", the frontend sends the new password with the resetToken in req.body
-// Backend validates the availability of password and resetToken
-// Authenticate the resetToken by checking the purpose and finding the corresponding user and authenticating the user
-// Hash the password using bcrypt.hash()
-// update the password and save in the db
-// revoke all active sessions
+// After the OTP is verified, the user is redirected to the Reset Password page.
+// User enters the new password (and confirm password, if applicable) and clicks "Change Password".
+// Frontend sends the new password and resetToken to POST /reset-password.
+// Backend validates that the password and resetToken are provided.
+// Verify the resetToken and ensure its purpose is "reset-password".
+// Find and validate the corresponding user using the userId from the resetToken.
+// Hash the new password using bcrypt.hash().
+// Update the user's password and save it to the database.
+// ###Revoke all active sessions.
+// - Why?
+// - Revoke all active sessions so any existing logins become invalid,
+// - forcing the user to log in again with the new password.
+// Return a success response.
 export const resetPassword = async (req, res) => {
   try {
-    const { password, resetToken } = req.body;
-    if (!password || !resetToken) {
+    const { password, resetToken, confirmPassword } = req.body;
+    if (!password || !resetToken || !confirmPassword) {
       return res.status(401).json({
         success: false,
         message: "Password and resetToken are required",
+      });
+    }
+
+    if (password !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Passwords do not match",
       });
     }
 
