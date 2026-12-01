@@ -444,7 +444,11 @@ export const logout = async (req, res) => {
     session.revoked = true;
     await session.save();
 
-    res.clearCookie("refreshToken");
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+    });
 
     res.status(200).json({
       success: true,
@@ -492,7 +496,6 @@ export const logoutAll = async (req, res) => {
       httpOnly: true,
       secure: true,
       sameSite: "strict",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
     res.status(200).json({
